@@ -15,7 +15,24 @@ Windows may show a blue "Windows protected your PC" window, because the program 
 
 This page is the only official place to get PortalHop. It is free: if someone sold it to you, they stole it. Each release lists the SHA-256 of the file, so you can check that your copy is the real one.
 
-Needs Windows 10 or 11. The .NET Framework 4 it uses is already part of Windows.
+The Windows version needs Windows 10 or 11. The .NET Framework 4 it uses is already part of Windows.
+
+## Mac and Linux (beta)
+
+Get the files from the [beta release](../../releases/tag/beta-test-1).
+
+> [!WARNING]
+> **Mac and Linux versions are a beta.** They passed automatic tests on two Macs (macOS 15) and one Linux PC (Ubuntu), with simulated screens. They have not been tried on a real two-monitor setup yet, so expect bugs.
+>
+> **Mac** (macOS 14 or later)
+> - macOS blocks the app the first time, because it is not signed with a paid Apple account. Try to open it once, then go to *System Settings > Privacy & Security* and click **Open Anyway**. Only do this if you got it from this page.
+> - Pick `mac-apple-silicon` for an M1 chip or newer, `mac-intel` for an older Mac.
+> - The app has no Dock icon: look for it in the menu bar.
+>
+> **Linux** (64-bit Intel or AMD)
+> - It needs an **X11 (Xorg) session** with desktop effects (a compositor) turned on. **It does not work on Wayland**, which does not let programs move the mouse. Many distributions use Wayland by default: pick the Xorg session on the login screen, if there is one.
+>
+> **Both**: no automatic pause in games. On Mac, you cannot see the other screen through the portal.
 
 ## What it does
 
