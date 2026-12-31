@@ -1,0 +1,300 @@
+name: Beta test
+run-name: Beta test ${{ inputs.etiquette }}
+
+# Tests the compiled packages of a (pre)release. No source code is needed here.
+on:
+  workflow_dispatch:
+    inputs:
+      etiquette:
+        description: Tag of the release that holds the packages
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.nom }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nom: linux-x64, machine: ubuntu-24.04, archive: PortalHop-1.2-beta-linux-x64.tar.gz }
+          - { nom: mac-apple-silicon, machine: macos-15, archive: PortalHop-1.2-beta-mac-apple-silicon.tar.gz }
+          - { nom: mac-intel, machine: macos-15-intel, archive: PortalHop-1.2-beta-mac-intel.tar.gz }
+    env:
+      SORTIE: ${{ github.workspace }}/sortie
+      ARCHIVE: ${{ matrix.archive }}
+    steps:
+      - name: Download the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ETIQUETTE: ${{ inputs.etiquette }}
+        run: |
+          mkdir -p "$SORTIE" app
+          gh release download "$ETIQUETTE" --repo "$GITHUB_REPOSITORY" --pattern "$ARCHIVE"
+          tar -xzf "$ARCHIVE" -C app
+          ls -lR app | tee "$SORTIE/contenu.txt"
+
+      - name: Install the Linux test tools
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb openbox picom xdotool x11-xserver-utils imagemagick dbus \
+            libasound2t64 libfontconfig1 libxcursor1 libxi6 libxrandr2 libxfixes3 libice6 libsm6
+          ldd app/PortalHop/PortalHop app/PortalHop/*.so | tee "$SORTIE/bibliotheques.txt"
+
+      - name: Signature (information only)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          { sw_vers; uname -m
+            codesign -dv --verbose=2 app/PortalHop.app/Contents/MacOS/PortalHop
+            codesign --verify --verbose=2 app/PortalHop.app
+            for f in app/PortalHop.app/Contents/MacOS/*.dylib; do codesign -dv "$f"; done
+            spctl --assess --verbose app/PortalHop.app
+            plutil -lint app/PortalHop.app/Contents/Info.plist
+          } 2>&1 | tee "$SORTIE/signature.txt" || true
+
+      - name: Tests
+        if: always()
+        timeout-minutes: 6
+        shell: python3 -u {0}
+        run: |
+          import ctypes, glob, os, re, shutil, signal, subprocess, sys, tempfile, time
+
+          MAC = sys.platform == "darwin"
+          SORTIE = os.environ["SORTIE"]
+          APP = os.path.abspath("app/PortalHop.app/Contents/MacOS/PortalHop" if MAC else "app/PortalHop/PortalHop")
+          ERREURS = os.path.join(tempfile.gettempdir(), "PortalHop-errors.log")
+          os.makedirs(SORTIE, exist_ok=True)
+          resultats, services = [], []
+
+          def dire(ok, nom, detail=""):
+              """ok: True, False, or None for plain information."""
+              mot = "INFO " if ok is None else "OK   " if ok else "ECHEC"
+              resultats.append((ok, f"{mot} {nom} : {detail}"))
+              print(resultats[-1][1])
+
+          def commande(*c, limite=60, env=None):
+              r = subprocess.run(c, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limite, env=env)
+              return r.returncode, r.stdout.decode("utf-8", "replace").strip()
+
+          def essayer(nom, f):
+              try:
+                  f()
+              except Exception as e:
+                  dire(False, nom, f"{type(e).__name__} {e}")
+
+          # ---------------------------------------------------------------- mouse and screen
+          if MAC:
+              cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+              class Point(ctypes.Structure): _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+              class Cadre(ctypes.Structure): _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("l", ctypes.c_double), ("h", ctypes.c_double)]
+              cg.CGEventCreate.restype = ctypes.c_void_p; cg.CGEventCreate.argtypes = [ctypes.c_void_p]
+              cg.CGEventGetLocation.restype = Point; cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+              cg.CFRelease.argtypes = [ctypes.c_void_p]
+              cg.CGWarpMouseCursorPosition.argtypes = [Point]
+              cg.CGMainDisplayID.restype = ctypes.c_uint32
+              cg.CGDisplayBounds.restype = Cadre; cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+
+              def position():
+                  e = cg.CGEventCreate(None); p = cg.CGEventGetLocation(e); cg.CFRelease(e)
+                  return int(p.x // 1), int(p.y // 1)
+              def placer(x, y): cg.CGWarpMouseCursorPosition(Point(x + 0.5, y + 0.5))
+              def capturer(nom):
+                  try: return commande("screencapture", "-x", os.path.join(SORTIE, nom), limite=20)[0] == 0
+                  except subprocess.TimeoutExpired: return False
+          else:
+              def position():
+                  t = commande("xdotool", "getmouselocation", "--shell")[1]
+                  return int(re.search(r"X=(-?\d+)", t)[1]), int(re.search(r"Y=(-?\d+)", t)[1])
+              def placer(x, y): subprocess.run(["xdotool", "mousemove", str(x), str(y)], timeout=10)
+              def capturer(nom): return commande("import", "-window", "root", os.path.join(SORTIE, nom), limite=20)[0] == 0
+
+          # ---------------------------------------------------------------- virtual Linux screens
+          def service(nom, *c):
+              s = subprocess.Popen(c, stdout=open(os.path.join(SORTIE, nom + ".log"), "ab"), stderr=subprocess.STDOUT)
+              services.append(s)
+              time.sleep(0.8)
+              if s.poll() is not None: raise RuntimeError(nom + " did not start")
+
+          def fermer_services():
+              while services:
+                  s = services.pop()
+                  s.terminate()
+                  try: s.wait(5)
+                  except subprocess.TimeoutExpired: s.kill()
+
+          def bureau(n, moniteurs):
+              fermer_services()
+              os.environ["DISPLAY"] = f":{n}"
+              os.environ["XDG_SESSION_TYPE"] = "x11"
+              os.environ.pop("WAYLAND_DISPLAY", None)
+              bus = os.path.join(tempfile.gettempdir(), f"bus{n}")
+              os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + bus
+              service("dbus", "dbus-daemon", "--session", "--nofork", "--address=unix:path=" + bus)
+              service("xvfb", "Xvfb", f":{n}", "-screen", "0", "1920x1080x24", "-nolisten", "tcp")
+              ecran = re.search(r"^(\S+) connected", commande("xrandr", "--query")[1], re.M)
+              for i, (nom, l, h, x, y) in enumerate(moniteurs):
+                  commande("xrandr", "--setmonitor", nom, f"{l}/{l // 4}x{h}/{h // 4}+{x}+{y}", ecran[1] if ecran and i == 0 else "none")
+              service("openbox", "openbox")
+              commande("xsetroot", "-solid", "#203040")
+              service("picom", "picom", "--backend", "xrender", "--config", "/dev/null")
+              liste = commande("xrandr", "--listmonitors")[1]
+              dire(liste.startswith(f"Monitors: {len(moniteurs)}"), "virtual screens", liste.replace("\n", " |"))
+
+          # ---------------------------------------------------------------- the program
+          class Programme:
+              def __init__(self, nom, **reglages):
+                  self.nom = nom
+                  self.journal = os.path.join(SORTIE, f"journal-{nom}.txt")
+                  self.reglages = os.path.join(SORTIE, f"reglages-{nom}.txt")
+                  with open(self.reglages, "w") as f:
+                      for k, v in dict(Son=1, Volume=5, Passage=0, PassageLent=1, Transparence=100, **reglages).items(): f.write(f"{k}={v}\n")
+                  self.p = subprocess.Popen([APP, "--tray", "--settings", self.reglages, "--journal", self.journal],
+                                            stdout=open(os.path.join(SORTIE, f"console-{nom}.txt"), "wb"), stderr=subprocess.STDOUT)
+              def lignes(self):
+                  try:
+                      with open(self.journal, encoding="utf-8", errors="replace") as f: return f.read().splitlines()
+                  except FileNotFoundError: return []
+              def compte(self, motif): return sum(1 for l in self.lignes() if re.search(motif, l))
+              def attendre(self, motif, duree):
+                  fin = time.time() + duree
+                  while time.time() < fin and self.p.poll() is None:
+                      if self.compte(motif): return True
+                      time.sleep(0.2)
+                  return self.compte(motif) > 0
+              def finir(self):
+                  vit = self.p.poll() is None
+                  dire(vit, self.nom + " still running", "yes" if vit else f"stopped with code {self.p.returncode}")
+                  if vit:
+                      dire(None, self.nom + " load", commande("ps", "-o", "%cpu=,rss=", "-p", str(self.p.pid))[1] + " (cpu %, memory KB)")
+                      self.p.send_signal(signal.SIGTERM)
+                      try: self.p.wait(10); dire(True, self.nom + " closes", f"code {self.p.returncode}")
+                      except subprocess.TimeoutExpired: self.p.kill(); self.p.wait(); dire(False, self.nom + " closes", "had to be killed")
+                  n = self.compte("ERREUR")
+                  dire(n == 0, self.nom + " log", f"{n} errors")
+
+          def traverser(p, axe, depart, le_long, sens, marque, arrive, boucle=False, retour=False):
+              """Approach the edge, photograph the portal, move away, then cross."""
+              def point(v): return (v, le_long) if axe == 0 else (le_long, v)
+              def pas(n):
+                  c = list(position()); c[axe] += n; placer(*c); time.sleep(0.008 if boucle or not MAC else 0.012)
+              vite = 8 if boucle else 4
+              if not retour:
+                  placer(*point(depart)); time.sleep(1)
+                  capturer(f"{p.nom}-1-avant.png")
+                  n = p.compte("ouverture")
+                  for _ in range(90):
+                      pas(sens * vite)
+                      if p.compte("ouverture") > n: break
+                  time.sleep(0.4)
+                  photo = capturer(f"{p.nom}-2-portail.png")
+                  dire(p.compte("ouverture") > n, p.nom + " portal opens", f"mouse at {position()}")
+                  if not MAC and photo:
+                      d = commande("compare", "-metric", "AE", os.path.join(SORTIE, f"{p.nom}-1-avant.png"), os.path.join(SORTIE, f"{p.nom}-2-portail.png"), "null:")[1]
+                      m = re.match(r"[\d.e+]+", d)
+                      dire(bool(m) and float(m[0]) > 500, p.nom + " portal visible on screen", d + " pixels changed")
+                  elif not photo: dire(None, p.nom + " screenshot", "refused by the system")
+                  for _ in range(40): pas(-sens * 6)
+                  time.sleep(1.5)
+                  placer(*point(depart)); time.sleep(1)
+              n = p.compte(marque); trace = [position()]; reste = 12
+              for _ in range(170):
+                  pas(sens * vite); trace.append(position())
+                  if p.compte(marque) > n:
+                      reste -= 1
+                      if reste == 0: break
+              fin = position()
+              quoi = p.nom + (" way back" if retour else " crossing")
+              dire(p.compte(marque) > n, quoi, f"{trace[0]} -> {fin}")
+              dire(arrive(*fin), quoi + " lands on the right screen", str(fin))
+              dire(abs(fin[1 - axe] - le_long) <= 2, quoi + " stays in line", str(fin))
+              if not retour: capturer(f"{p.nom}-3-apres.png")
+              with open(os.path.join(SORTIE, f"trajet-{p.nom}{'-retour' if retour else ''}.txt"), "w") as f: f.write("\n".join(map(str, trace)))
+              time.sleep(1)
+              dire(position() == fin, quoi + " mouse stays still afterwards", f"{fin} -> {position()}")
+
+          def scenario(nom, reglages, *trajets):
+              p = Programme(nom, **reglages)
+              try:
+                  pret = p.attendre("images pretes", 60)
+                  dire(pret, nom + " starts", "ready" if pret else "never ready")
+                  time.sleep(1)
+                  if pret:
+                      for t in trajets: t(p)
+              finally: p.finir()
+
+          # ---------------------------------------------------------------- tests
+          def verification():
+              d = os.path.join(SORTIE, "essai")
+              code, t = commande(APP, "--essai", d, limite=90)
+              dire(code == 0, "self check", f"code {code}")
+              r = os.path.join(d, "rapport.txt")
+              print(open(r, encoding="utf-8").read() if os.path.exists(r) else t[-3000:])
+
+          def fenetre():
+              d = os.path.join(SORTIE, "fenetre")
+              code, t = commande(APP, "--photos", d, "--settings", os.path.join(SORTIE, "reglages-fenetre.txt"), "--journal", os.path.join(SORTIE, "journal-fenetre.txt"), limite=60)
+              n = len(glob.glob(d + "/*.png"))
+              dire(code == 0 and n >= 4, "settings window", f"code {code}, {n} pictures {t[-1500:]}")
+
+          def ouvrir_comme_un_humain():
+              """Through Launch Services, like a double click."""
+              code, t = commande("open", "-n", os.path.abspath("app/PortalHop.app"), "--args", "--settings", os.path.join(SORTIE, "reglages-open.txt"), "--journal", os.path.join(SORTIE, "journal-open.txt"))
+              time.sleep(8)
+              capturer("double-clic.png")
+              ids = commande("pgrep", "-f", "PortalHop.app/Contents/MacOS/PortalHop")[1].split()
+              dire(code == 0 and bool(ids), "opens like a double click", f"code {code} {t} processes {ids}")
+              for i in ids: os.kill(int(i), signal.SIGTERM)
+              time.sleep(3)
+
+          try:
+              if MAC:
+                  b = cg.CGDisplayBounds(cg.CGMainDisplayID()); L, H = int(b.l), int(b.h)
+                  dire(None, "screen", f"{L}x{H}")
+                  essayer("self check", verification)
+                  essayer("settings window", fenetre)
+                  essayer("opens like a double click", ouvrir_comme_un_humain)
+                  essayer("one screen", lambda: scenario("one-screen", dict(Boucle=1),
+                      lambda p: traverser(p, 0, L - 260, H * 45 // 100, 1, r"saut ", lambda x, y: x < L / 2, boucle=True)))
+              else:
+                  essayer("side by side desktop", lambda: bureau(91, [("GAUCHE", 960, 1080, 0, 0), ("DROITE", 960, 1080, 960, 0)]))
+                  essayer("self check", verification)
+                  essayer("settings window", fenetre)
+                  essayer("side by side", lambda: scenario("side-by-side", dict(Boucle=0),
+                      lambda p: traverser(p, 0, 740, 500, 1, r"saut ", lambda x, y: x >= 960),
+                      lambda p: traverser(p, 0, 0, 500, -1, r"saut ", lambda x, y: x < 960, retour=True)))
+                  # Stacked screens: the portal is horizontal, and the mouse crosses at the real edge (no jump)
+                  essayer("stacked desktop", lambda: bureau(92, [("HAUT", 1920, 540, 0, 0), ("BAS", 1920, 540, 0, 540)]))
+                  essayer("stacked", lambda: scenario("stacked", dict(Boucle=0),
+                      lambda p: traverser(p, 1, 320, 900, 1, r"saut |bord franchi", lambda x, y: y >= 540),
+                      lambda p: traverser(p, 1, 0, 900, -1, r"saut |bord franchi", lambda x, y: y < 540, retour=True)))
+          except Exception as e:
+              dire(False, "test script", f"{type(e).__name__} {e}")
+          finally:
+              fermer_services()
+
+          if os.path.exists(ERREURS):
+              shutil.copy(ERREURS, SORTIE)
+              dire(False, "error file", open(ERREURS, encoding="utf-8", errors="replace").read()[:2000])
+          rates = sum(1 for ok, _ in resultats if ok is False)
+          resume = "\n".join(t for _, t in resultats) + f"\n\nFAILED: {rates}\n"
+          with open(os.path.join(SORTIE, "resultats.txt"), "w", encoding="utf-8") as f: f.write(resume)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f: f.write("```\n" + resume + "```\n")
+          print(resume)
+          sys.exit(1 if rates else 0)
+
+      - name: Keep the reports and pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultats-${{ matrix.nom }}
+          path: sortie
+          retention-days: 3
+          if-no-files-found: warn
