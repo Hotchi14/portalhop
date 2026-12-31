@@ -1,0 +1,28 @@
+PortalHop - Freeware license
+Copyright (c) 2026 PortalHop. All rights reserved.
+
+"PortalHop" means the program, its logo, its images, its sounds and its
+documentation.
+
+You may, free of charge:
+  - download PortalHop from its official page and use it on your computers;
+  - show it in videos, streams, screenshots and articles, including monetized
+    ones.
+
+Without written permission from the author, you may not:
+  - re-upload, mirror, redistribute, sell or rent PortalHop, alone or as part
+    of something else;
+  - publish it, or a modified version of it, under any name;
+  - modify it, or decompile it except where the law allows this despite this
+    restriction;
+  - remove or change its name, logo or copyright notices;
+  - claim to be its author.
+
+To share PortalHop, share the link to its official page.
+
+This license does not limit rights that the law gives you and that cannot be
+waived, nor the rights that the hosting site's terms of service give its users.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. TO THE EXTENT ALLOWED BY LAW, THE AUTHOR IS NOT LIABLE FOR ANY DAMAGE
+ARISING FROM THE USE OF THE SOFTWARE.
