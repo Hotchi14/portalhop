@@ -8,8 +8,16 @@
 
 ## Download
 
-1. Get the `.zip` from the [latest release](../../releases/latest) and extract it.
-2. Run `PortalHop.exe`. There is nothing to install.
+Go to the [latest release](../../releases/latest) and take the file for your computer:
+
+| Your computer | File |
+| --- | --- |
+| Windows 10 or 11 | `PortalHop-1.2-windows.zip` |
+| Mac, M1 chip or newer (beta) | `PortalHop-1.2-beta-mac-apple-silicon.zip` |
+| Mac, Intel chip (beta) | `PortalHop-1.2-beta-mac-intel.zip` |
+| Linux, X11 session (beta) | `PortalHop-1.2-beta-linux-x64.tar.gz` |
+
+On Windows, extract the `.zip` and run `PortalHop.exe`. There is nothing to install. For Mac and Linux, read the warning below first.
 
 Windows may show a blue "Windows protected your PC" window, because the program is not signed. If you got it from this page, click **More info**, then **Run anyway**.
 
@@ -18,8 +26,6 @@ This page is the only official place to get PortalHop. It is free: if someone so
 The Windows version needs Windows 10 or 11. The .NET Framework 4 it uses is already part of Windows.
 
 ## Mac and Linux (beta)
-
-Get the files from the [beta release](../../releases/tag/beta-test-1).
 
 > [!WARNING]
 > **Mac and Linux versions are a beta.** They passed automatic tests on two Macs (macOS 15) and one Linux PC (Ubuntu), with simulated screens. They have not been tried on a real two-monitor setup yet, so expect bugs.
@@ -41,6 +47,7 @@ Get the files from the [beta release](../../releases/tag/beta-test-1).
 - **It waits for you**: the portal stays open for as long as the cursor is near the edge.
 - **The cursor goes through**: 10 ways to vanish and reappear, with a trail of light.
 - **18 color pairs**, any color you like, or new colors after every crossing.
+- **Dark and light themes**: the window follows your system, or you choose.
 - **Only one screen?** Turn on *Wrap around the screens*: leave on the right, come back on the left.
 - **Stays out of your way**: pauses in full-screen games, hides near the clock, `Ctrl + Alt + P` turns it on or off, and holding `Ctrl` crosses without a portal.
 
