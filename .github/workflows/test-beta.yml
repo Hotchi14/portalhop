@@ -17,7 +17,7 @@ jobs:
   test:
     name: ${{ matrix.nom }}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 10
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +48,23 @@ jobs:
             libasound2t64 libfontconfig1 libxcursor1 libxi6 libxrandr2 libxfixes3 libice6 libsm6
           ldd app/PortalHop/PortalHop app/PortalHop/*.so | tee "$SORTIE/bibliotheques.txt"
 
+      - name: Sign the whole app (free local signature, no Apple account)
+        if: runner.os == 'macOS'
+        run: |
+          for f in app/PortalHop.app/Contents/MacOS/*.dylib; do codesign --force --sign - "$f"; done
+          codesign --force --sign - app/PortalHop.app
+          codesign --verify --deep --strict --verbose=2 app/PortalHop.app
+          mkdir -p signe
+          ditto -c -k --keepParent app/PortalHop.app "signe/$(basename "$ARCHIVE" .tar.gz).zip"
+
+      - name: Keep the signed app
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: signe-${{ matrix.nom }}
+          path: signe
+          retention-days: 3
+
       - name: Signature (information only)
         if: runner.os == 'macOS'
         continue-on-error: true
@@ -62,7 +79,7 @@ jobs:
 
       - name: Tests
         if: always()
-        timeout-minutes: 6
+        timeout-minutes: 9
         shell: python3 -u {0}
         run: |
           import ctypes, glob, os, re, shutil, signal, subprocess, sys, tempfile, time
@@ -73,6 +90,7 @@ jobs:
           ERREURS = os.path.join(tempfile.gettempdir(), "PortalHop-errors.log")
           os.makedirs(SORTIE, exist_ok=True)
           resultats, services = [], []
+          faux = [""]          # imaginary screens for the program, when the system cannot provide two
 
           def dire(ok, nom, detail=""):
               """ok: True, False, or None for plain information."""
@@ -141,12 +159,15 @@ jobs:
               service("xvfb", "Xvfb", f":{n}", "-screen", "0", "1920x1080x24", "-nolisten", "tcp")
               ecran = re.search(r"^(\S+) connected", commande("xrandr", "--query")[1], re.M)
               for i, (nom, l, h, x, y) in enumerate(moniteurs):
-                  commande("xrandr", "--setmonitor", nom, f"{l}/{l // 4}x{h}/{h // 4}+{x}+{y}", ecran[1] if ecran and i == 0 else "none")
+                  r = commande("xrandr", "--setmonitor", nom, f"{l}/{l // 4}x{h}/{h // 4}+{x}+{y}", ecran[1] if ecran and i == 0 else "none")
+                  if r[0] or r[1]: dire(None, "xrandr --setmonitor " + nom, str(r))
               service("openbox", "openbox")
               commande("xsetroot", "-solid", "#203040")
               service("picom", "picom", "--backend", "xrender", "--config", "/dev/null")
               liste = commande("xrandr", "--listmonitors")[1]
-              dire(liste.startswith(f"Monitors: {len(moniteurs)}"), "virtual screens", liste.replace("\n", " |"))
+              vrais = liste.startswith(f"Monitors: {len(moniteurs)}")
+              faux[0] = "" if vrais else ";".join(f"{x},{y},{l},{h}" for _, l, h, x, y in moniteurs)
+              dire(None, "virtual screens", ("from the system " if vrais else "imaginary, real ones: ") + liste.replace("\n", " |"))
 
           # ---------------------------------------------------------------- the program
           class Programme:
@@ -156,7 +177,8 @@ jobs:
                   self.reglages = os.path.join(SORTIE, f"reglages-{nom}.txt")
                   with open(self.reglages, "w") as f:
                       for k, v in dict(Son=1, Volume=5, Passage=0, PassageLent=1, Transparence=100, **reglages).items(): f.write(f"{k}={v}\n")
-                  self.p = subprocess.Popen([APP, "--tray", "--settings", self.reglages, "--journal", self.journal],
+                  env = dict(os.environ, PORTALHOP_ECRANS="" if reglages.get("Boucle") else faux[0])
+                  self.p = subprocess.Popen(env=env, args=[APP, "--tray", "--settings", self.reglages, "--journal", self.journal],
                                             stdout=open(os.path.join(SORTIE, f"console-{nom}.txt"), "wb"), stderr=subprocess.STDOUT)
               def lignes(self):
                   try:
@@ -263,6 +285,15 @@ jobs:
                   essayer("opens like a double click", ouvrir_comme_un_humain)
                   essayer("one screen", lambda: scenario("one-screen", dict(Boucle=1),
                       lambda p: traverser(p, 0, L - 260, H * 45 // 100, 1, r"saut ", lambda x, y: x < L / 2, boucle=True)))
+                  m = L // 2; k = H // 2; ici = H * 45 // 100
+                  faux[0] = f"0,0,{m},{H};{m},0,{L - m},{H}"
+                  essayer("side by side", lambda: scenario("side-by-side", dict(Boucle=0),
+                      lambda p: traverser(p, 0, m - 220, ici, 1, r"saut ", lambda x, y: x >= m),
+                      lambda p: traverser(p, 0, 0, ici, -1, r"saut ", lambda x, y: x < m, retour=True)))
+                  faux[0] = f"0,0,{L},{k};0,{k},{L},{H - k}"
+                  essayer("stacked", lambda: scenario("stacked", dict(Boucle=0),
+                      lambda p: traverser(p, 1, k - 220, L // 2, 1, r"saut |bord franchi", lambda x, y: y >= k),
+                      lambda p: traverser(p, 1, 0, L // 2, -1, r"saut |bord franchi", lambda x, y: y < k, retour=True)))
               else:
                   essayer("side by side desktop", lambda: bureau(91, [("GAUCHE", 960, 1080, 0, 0), ("DROITE", 960, 1080, 960, 0)]))
                   essayer("self check", verification)
@@ -270,6 +301,8 @@ jobs:
                   essayer("side by side", lambda: scenario("side-by-side", dict(Boucle=0),
                       lambda p: traverser(p, 0, 740, 500, 1, r"saut ", lambda x, y: x >= 960),
                       lambda p: traverser(p, 0, 0, 500, -1, r"saut ", lambda x, y: x < 960, retour=True)))
+                  essayer("one screen", lambda: scenario("one-screen", dict(Boucle=1),
+                      lambda p: traverser(p, 0, 1660, 500, 1, r"saut ", lambda x, y: x < 960, boucle=True)))
                   # Stacked screens: the portal is horizontal, and the mouse crosses at the real edge (no jump)
                   essayer("stacked desktop", lambda: bureau(92, [("HAUT", 1920, 540, 0, 0), ("BAS", 1920, 540, 0, 540)]))
                   essayer("stacked", lambda: scenario("stacked", dict(Boucle=0),
