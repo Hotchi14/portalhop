@@ -4,7 +4,7 @@
 
 **Portals between your monitors, for your mouse.** Move the cursor towards the edge between two screens: a portal opens, the cursor goes in, and comes out of the other one.
 
-![A mouse cursor travelling through four kinds of portals](docs/demo.gif)
+![A mouse cursor travelling through six kinds of portals](docs/demo.gif)
 
 ## Download
 
