@@ -298,9 +298,15 @@ jobs:
                   essayer("side by side desktop", lambda: bureau(91, [("GAUCHE", 960, 1080, 0, 0), ("DROITE", 960, 1080, 960, 0)]))
                   essayer("self check", verification)
                   essayer("settings window", fenetre)
+                  service("window", "display", "-geometry", "+1010+150", "-size", "800x700", "xc:yellow"); time.sleep(1.5)
                   essayer("side by side", lambda: scenario("side-by-side", dict(Boucle=0),
                       lambda p: traverser(p, 0, 740, 500, 1, r"saut ", lambda x, y: x >= 960),
                       lambda p: traverser(p, 0, 0, 500, -1, r"saut ", lambda x, y: x < 960, retour=True)))
+                  def vue():
+                      """The left portal must show the yellow window of the right screen."""
+                      t = commande("convert", os.path.join(SORTIE, "side-by-side-2-portail.png"), "-crop", "950x1080+0+0", "-fuzz", "35%", "-fill", "white", "-opaque", "yellow", "-fuzz", "0%", "-fill", "black", "+opaque", "white", "-format", "%[fx:int(mean*w*h)]", "info:")[1]
+                      n = int(float(t)); dire(n > 300, "left portal shows the other screen", f"{n} yellow pixels")
+                  essayer("live view", vue)
                   essayer("one screen", lambda: scenario("one-screen", dict(Boucle=1),
                       lambda p: traverser(p, 0, 1660, 500, 1, r"saut ", lambda x, y: x < 960, boucle=True)))
                   # Stacked screens: the portal is horizontal, and the mouse crosses at the real edge (no jump)
